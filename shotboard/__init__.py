@@ -443,6 +443,8 @@ def managed_strips(shot):
 def image_for_strip(strip, path=None):
     """Image d'un strip : fichier image, ou vidéo (texture animée pour un strip movie)."""
     if path is None:
+        if not len(strip.elements):
+            raise RuntimeError("strip has no elements yet")
         elem = strip.elements[0]
         path = bpy.path.abspath(os.path.join(strip.directory, elem.filename))
     image = bpy.data.images.load(path, check_existing=True)
@@ -452,21 +454,22 @@ def image_for_strip(strip, path=None):
 
 
 def add_plane_for_strip(shot, strip, index, opacity=1.0, path=None):
-    """Crée le plan de référence (parenté à la caméra) d'un strip image/vidéo et pilote son rendu.
-    Pour une vidéo, les dimensions ne sont connues qu'une fois le fichier lu : si elles ne sont
-    pas encore disponibles on échoue (l'import retente automatiquement)."""
+    """Crée le plan de référence (parenté à la caméra) d'un strip image/vidéo et pilote son
+    rendu. Si les dimensions d'une vidéo ne sont pas encore lisibles, repli sur un plan
+    plein cadre : le plan existe toujours."""
     cam_obj = shot.camera
     cam = cam_obj.data
-    elem = strip.elements[0]
+    elem = strip.elements[0] if len(strip.elements) else None
     image = image_for_strip(strip, path)
-    img_w, img_h = image.size[0], image.size[1]
-    if strip.type == 'MOVIE' and int(elem.orig_width) > 0:
-        img_w, img_h = int(elem.orig_width), int(elem.orig_height)
-    if img_w <= 0 or img_h <= 0:
-        raise RuntimeError("video metadata not ready yet")
+    img_w, img_h = int(image.size[0]), int(image.size[1])
+    if strip.type == 'MOVIE' and elem is not None:
+        w0 = int(getattr(elem, "orig_width", 0) or 0)
+        h0 = int(getattr(elem, "orig_height", 0) or 0)
+        if w0 > 0 and h0 > 0:
+            img_w, img_h = w0, h0
 
     fw, fh = frame_size(cam, DISTANCE, shot.render.resolution_x, shot.render.resolution_y)
-    w, h = fit_image(fw, fh, img_w, img_h)
+    w, h = fit_image(fw, fh, img_w, img_h)   # dimensions inconnues -> plein cadre
 
     ref_name = f"REF_{shot.name}_{index:02d}"
     mesh = make_plane_mesh(ref_name, w, h)
@@ -655,7 +658,12 @@ def sync_image_planes(shot, opacity=1.0):
 
     index = next_plane_index(shot)
     for st in todo:
-        pl = add_plane_for_strip(shot, st, index, opacity)
+        try:
+            pl = add_plane_for_strip(shot, st, index, opacity)
+        except Exception as e:
+            _debug_exc(f"sync_image_planes({st.name})", e)
+            stats.setdefault("errors", []).append(f"{st.name}: {e}")
+            continue
         stats["names"].append(f"{pl.name} in {', '.join(c.name for c in pl.users_collection)}")
         index += 1
         stats["created"] += 1
@@ -988,6 +996,8 @@ def sync_planes_message(shot, st):
         msg += f", {st['orphans']} unused plane(s) removed"
     if st['kept']:
         msg += f", {st['kept']} modified plane(s) kept and hidden (their strip is gone)"
+    if st.get('errors'):
+        msg += " - errors: " + "; ".join(st['errors'][:3])
     if st['names']:
         msg += f" ({'; '.join(st['names'])})"
     return msg + f" - {st['in_scene']} reference plane(s) in the scene"
@@ -1328,14 +1338,33 @@ def _on_load(*args):
     _timer_pending.clear()
     _ui_sig.clear()
     _deferred.clear()
+    _debug_seen.clear()
+    global _hover_hit
+    _hover_hit = None
 
 
 # --------- Synchronisation strip <-> plan (sélection, mute, frame) ------
 
 FALLBACK_INTERVAL = 0.15   # léger : signature-compares + survol du curseur
+DEBUG = True               # édition de test : erreurs de synchro affichées dans la console
 _ui_sig = {}            # scène -> dernier état appliqué (plans, strips, frame)
 _deferred = set()       # scènes dont la synchronisation est planifiée (msgbus)
 _msgbus_owner = None
+_hover_hit = None       # (scène, strip) survolés au tick précédent (stabilité du survol)
+_debug_seen = set()
+
+
+def _debug_exc(where, e):
+    """Affiche une erreur de synchro une seule fois (console : Window > Toggle System Console)."""
+    if not DEBUG:
+        return
+    key = (where, repr(e))
+    if key in _debug_seen:
+        return
+    _debug_seen.add(key)
+    print(f"[Shotboard] {where}: {e!r}")
+    import traceback
+    traceback.print_exc()
 
 
 def active_sequencer_scene():
@@ -1352,17 +1381,23 @@ def shot_view_layers(shot):
 
 def apply_strip_to_plane_selection(shot, sel_names):
     """Sélectionne (et déverrouille) les plans des strips sélectionnés ; les autres plans
-    sont désélectionnés et reverrouillés (on ne les attrape pas en dessinant).
-    Le plan devient l'objet actif dans chaque view layer : ses clés/drivers apparaissent
-    directement dans le dope sheet."""
+    sont désélectionnés et reverrouillés (on ne les attrape pas en dessinant). On ne touche
+    pas au reste de la sélection (autres objets, autres types de strips).
+    Le plan du strip actif devient l'objet actif : ses clés/drivers apparaissent dans le
+    dope sheet."""
     planes = reference_planes(shot)
     target = [pl for pl in planes
               if {n for _, n in plane_driver_targets(pl)} & sel_names]
+    active_name = None
+    try:
+        if shot.sequence_editor.active_strip is not None:
+            active_name = shot.sequence_editor.active_strip.name
+    except Exception:
+        pass
+    active = next((pl for pl in target
+                   if active_name and active_name in {n for _, n in plane_driver_targets(pl)}),
+                  target[0] if target else None)
     for vl in shot_view_layers(shot):
-        if target:
-            for ob in vl.objects:
-                if ob not in target and ob.select_get(view_layer=vl):
-                    ob.select_set(False, view_layer=vl)
         for pl in planes:
             if pl in target:
                 pl.hide_select = False
@@ -1371,8 +1406,8 @@ def apply_strip_to_plane_selection(shot, sel_names):
                 if pl.select_get(view_layer=vl):
                     pl.select_set(False, view_layer=vl)
                 pl.hide_select = True
-        if target:
-            vl.objects.active = target[0]
+        if active is not None:
+            vl.objects.active = active
 
 
 def apply_plane_to_strip_selection(shot, sel_planes):
@@ -1400,14 +1435,18 @@ def apply_plane_to_strip_selection(shot, sel_planes):
             pass
 
 
+HIDE_PROP = "sb_hide_viewport"   # masquage manuel mémorisé sur le plan (le mute n'est pas touché)
+
+
 def sync_ui(shot):
     """Synchronisation événementielle de la scène `shot` (ne fait rien si rien n'a changé) :
     - sélection : strips du séquenceur <-> plans de référence (dans les deux sens) ; le plan
-      de l'actif devient objet actif (clés/drivers visibles dans le dope sheet)
-    - mute du strip <-> masquage du plan par l'icône œil (mute in the viewport) uniquement,
-      dans les deux sens ; on peut le remontrer à la main jusqu'au prochain déplacement de
-      la tête de lecture
-    - masquage (œil) des plans selon la frame courante et le mute
+      du strip actif devient objet actif (clés/drivers visibles dans le dope sheet)
+    - mute du strip -> œil du plan, élément par élément, dans le viewport uniquement :
+      H (mute) masque le plan de CE strip, Alt+H le démasque. La synchro n'écrit JAMAIS
+      le mute : la logique de montage/rendu des strips reste celle de Blender.
+    - œil masqué/affiché à la main -> mémorisé sur le plan (sb_hide_viewport), par élément
+    - œil effectif = masquage manuel OU mute OU frame hors du strip
     Ne touche jamais au rendu : hide_render reste piloté par la frame seule.
     Pendant la lecture : seule la visibilité (œil) suit la frame — aucune autre écriture,
     pour ne pas ralentir le playback."""
@@ -1423,8 +1462,14 @@ def sync_ui(shot):
 
     vl = shot.view_layers[0] if shot.view_layers else bpy.context.view_layer
 
+    def manual_hidden(pl):
+        try:
+            return bool(pl.get(HIDE_PROP, False))
+        except Exception:
+            return False
+
     def plane_state():
-        return tuple(sorted((pl.name, bool(pl.hide_get(view_layer=vl)),
+        return tuple(sorted((pl.name, bool(pl.hide_get(view_layer=vl)), manual_hidden(pl),
                              bool(pl.select_get(view_layer=vl)))
                             for pl in planes))
 
@@ -1437,12 +1482,12 @@ def sync_ui(shot):
     if last == cur:
         return False
 
-    last_planes = {n: (he, s) for n, he, s in last[0]} if last else {}
+    last_planes = {n: (he, hb, s) for n, he, hb, s in last[0]} if last else {}
     last_strips = {n: (s, m) for n, s, m in last[1]} if last else {}
     sel_strips_before = {n for n, (s, _m) in last_strips.items() if s}
-    sel_planes_before = {n for n, (_he, s) in last_planes.items() if s}
+    sel_planes_before = {n for n, (_he, _hb, s) in last_planes.items() if s}
     sel_strips_now = {n for n, s, _m in cur[1] if s}
-    sel_planes_now = {n for n, _he, s in cur[0] if s}
+    sel_planes_now = {n for n, _he, _hb, s in cur[0] if s}
 
     strips_by_name = {s.name: s for s in strips}
     strip_to_plane = {}
@@ -1461,44 +1506,43 @@ def sync_ui(shot):
                 apply_plane_to_strip_selection(
                     shot, [pl for pl in planes if pl.name in sel_planes_now])
                 changed = True
-        except Exception:
-            pass
+        except Exception as e:
+            _debug_exc("sync_ui.selection", e)
 
     if SYNC_MUTE:
         frame_changed = last is not None and frame != last[2]
 
-        def set_hidden(pl, hidden):
-            """Uniquement l'œil de l'outliner (mute in the viewport) ; le moniteur
-            (hide_viewport) n'est plus utilisé par la synchronisation."""
+        def set_eye(pl, hidden):
+            """Uniquement l'œil de l'outliner (mute in the viewport) ; ni le moniteur
+            (hide_viewport) ni le mute du strip ne sont écrits."""
             for v in shot_view_layers(shot):
                 try:
                     pl.hide_set(bool(hidden), view_layer=v)
-                except Exception:
-                    pass
+                except Exception as e:
+                    _debug_exc("sync_ui.hide_set", e)
 
+        first = last is None     # premier passage (installation, ouverture) : appliquer l'état
+                                 # voulu, ne JAMAIS interpréter l'œil actuel comme manuel
         for name, _sel, mute in cur[1]:
             pl = strip_to_plane.get(name)
             if pl is None:
                 continue
             strip = strips_by_name[name]
             in_range = strip.frame_final_start <= frame < strip.frame_final_end
-            want = bool(mute or not in_range)
+            want = bool(manual_hidden(pl) or mute or not in_range)
             he = pl.hide_get(view_layer=vl)
             if playing:                                       # lecture : visibilité seule
                 if frame_changed and he != want:
-                    set_hidden(pl, want)
+                    set_eye(pl, want)
                     changed = True
                 continue
-            if mute != last_strips.get(name, (None, None))[1]:    # mute du strip changé
-                if he != want:
-                    set_hidden(pl, want)
+            if not first and he != last_planes.get(pl.name, (None, None, None))[0]:
+                pl[HIDE_PROP] = bool(he)                      # masquage manuel mémorisé
+                changed = True
+            elif first or mute != last_strips.get(name, (None, None))[1] or frame_changed:
+                if he != want:                                # mute (H/Alt+H), frame ou init
+                    set_eye(pl, want)
                     changed = True
-            elif he != last_planes.get(pl.name, (None, None))[0]:
-                strip.mute = bool(he)                             # œil masqué à la main -> mute
-                changed = True
-            elif frame_changed and he != want:                    # tête de lecture déplacée
-                set_hidden(pl, want)
-                changed = True
 
     _ui_sig[shot.name] = (plane_state(), strip_state(), frame)
     if changed and not playing:
@@ -1536,15 +1580,15 @@ def _subscribe_msgbus():
     global _msgbus_owner
     try:
         owner = object()
-        strip_types = [t for t in (getattr(bpy.types, "Strip", None),
-                                   getattr(bpy.types, "Sequence", None)) if t is not None]
-        for st in strip_types:
+        strip_type = getattr(bpy.types, "Strip", None) or getattr(bpy.types, "Sequence", None)
+        if strip_type is not None:
             for prop in ("select", "mute"):
-                bpy.msgbus.subscribe_rna(key=(st, prop),
+                bpy.msgbus.subscribe_rna(key=(strip_type, prop),
                                          owner=owner, args=(), notify=_on_msgbus)
         _msgbus_owner = owner
-    except Exception:
+    except Exception as e:
         _msgbus_owner = None
+        _debug_exc("msgbus.subscribe", e)
 
 
 def _unsubscribe_msgbus():
@@ -1559,7 +1603,7 @@ def _unsubscribe_msgbus():
 
 def _strip_under_mouse(seq):
     """Strip géré sous le curseur dans la timeline d'un séquenceur de la fenêtre active,
-    ou None (y compris curseur hors séquenceur ou sur une zone vide)."""
+    ou None (y compris curseur hors séquenceur, sur l'aperçu ou sur une zone vide)."""
     win = bpy.context.window
     if win is None or len(getattr(win, "modal_operators", [])) > 0:   # pas pendant un drag
         return None
@@ -1570,6 +1614,8 @@ def _strip_under_mouse(seq):
     for area in win.screen.areas:
         if area.type != 'SEQUENCE_EDITOR':
             continue
+        if getattr(area.spaces.active, "view_type", None) == 'PREVIEW':
+            continue            # la zone affiche l'aperçu, pas la timeline
         if not (area.x <= mx < area.x + area.width and area.y <= my < area.y + area.height):
             continue
         region = next((r for r in area.regions if r.type == 'WINDOW'), None)
@@ -1591,21 +1637,25 @@ def _strip_under_mouse(seq):
 
 
 def _hover_sync(seq):
-    """Sélectionne automatiquement le strip géré sous le curseur et en fait le strip actif :
-    sync_ui (appelé juste après) en fait un plan sélectionné + actif, dont les clés/drivers
-    apparaissent aussitôt dans le dope sheet."""
+    """Sélectionne (sans rien désélectionner) le strip géré sous le curseur, stable depuis
+    le tick précédent, et en fait le strip actif : sync_ui (appelé juste après) active son
+    plan, dont les clés/drivers apparaissent aussitôt dans le dope sheet."""
+    global _hover_hit
     strip = _strip_under_mouse(seq)
     if strip is None:
+        _hover_hit = None
         return
-    strips = managed_strips(seq)
-    if not strip.select or any(s is not strip and s.select for s in strips):
-        for s in strips:
-            s.select = s is strip
+    key = (seq.name, strip.name)
+    if _hover_hit != key:         # stable 2 ticks : pas d'écriture pendant le balayage
+        _hover_hit = key
+        return
+    if not strip.select:
+        strip.select = True
     try:
         if seq.sequence_editor.active_strip != strip:
             seq.sequence_editor.active_strip = strip
-    except Exception:
-        pass
+    except Exception as e:
+        _debug_exc("hover.active_strip", e)
 
 
 def _poll_ui_fallback():
