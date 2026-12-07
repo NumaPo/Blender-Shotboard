@@ -60,27 +60,38 @@ les boutons **Enter** / **Back** sont aussi dans l'en-tête du séquenceur.
 
 ## Sélection bidirectionnelle (séquenceur <-> viewport/outliner)
 
+- **Survolez un strip** dans le timeline : il devient automatiquement sélectionné
+  et actif, et son plan devient l'objet actif — ses clés/drivers apparaissent
+  aussitôt dans le dope sheet, sans cliquer.
 - Sélectionner un strip (image/vidéo) **sélectionne son plan**, le déverrouille
   (les autres plans sont reverrouillés, on ne les attrape pas en dessinant) et en
-  fait **l'objet actif** : ses clés/drivers apparaissent directement dans le
-  dope sheet.
+  fait **l'objet actif**.
 - Inversement, sélectionner un plan dans le viewport ou l'outliner **sélectionne
   son strip** et en fait le strip actif du séquenceur.
 
+Blender distingue deux niveaux : la **sélection** (surlignage du strip, texte
+surligné dans l'outliner) et l'**objet/strip actif** (carré gris clair sur
+l'icône dans l'outliner, contour plus clair dans le séquenceur). Le dope sheet
+ne montre les clés que de l'actif et des sélectionnés : la synchro maintient les
+deux niveaux cohérents.
+
 La synchronisation est **événementielle** (msgbus + depsgraph) : rien ne tourne
-en permanence ; un filet de sécurité léger vérifie seulement que rien n'a été
-manqué.
+en permanence ; une boucle très légère (0,15 s) gère le survol et sert de filet
+de sécurité.
 
-## Mute <-> masquage viewport
+## Mute <-> masquage viewport (icône œil)
 
-- **Muter un strip** masque son plan **dans le viewport** (icône œil ou moniteur).
+- **Muter un strip** masque son plan via l'**icône œil** (mute in the viewport).
 - **Masquer le plan à la main** (œil dans l'outliner ou le viewport) **mute le
-  strip** ; le remontrer le démute.
+  strip** ; le remontrer le démute. Le moniteur (« Disable in Viewports ») n'est
+  pas utilisé par la synchronisation.
 - Le **rendu** n'est pas affecté par le mute : `hide_render` reste piloté par la
   seule frame courante (visible = frame dans le strip). La logique « appareil
   photo / rendu » du montage est conservée.
-- La visibilité viewport suit aussi la tête de lecture : hors de son strip, un
-  plan est masqué automatiquement.
+- La visibilité (œil) suit aussi la tête de lecture : hors de son strip, un plan
+  est masqué automatiquement.
+- Pendant la **lecture** (playback), l'addon n'écrit aucune donnée (hors visibilité
+  des plans) : la lecture n'est pas ralentie par la synchronisation.
 
 > Astuce : un plan masqué à la main alors que la tête de lecture est hors de son
 > strip reste visible jusqu'au prochain déplacement de la tête de lecture.
