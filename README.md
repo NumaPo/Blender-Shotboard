@@ -1,0 +1,125 @@
+# Shotboard
+
+Addon Blender pour le storyboard « un shot = une scène » dans le Video Sequencer.
+
+Chaque shot est une scène Blender avec sa caméra ; le montage (la scène d'édition)
+est composé de strips scène. Shotboard relie les deux mondes : le séquenceur affiche
+le shot en cours, les images/vidéos de référence deviennent des strips *et* des plans
+3D devant la caméra, et tout reste synchronisé dans les deux sens.
+
+Compatibilité : **Blender 5.x** (API `strips`, `sequencer_scene` du workspace).
+Licence : GPL-3.0 (voir [LICENSE](LICENSE)).
+
+---
+
+## Installation
+
+1. Téléchargez (ou clonez) ce dépôt.
+2. Dans Blender : `Edit > Preferences > Add-ons > Install…` et sélectionnez
+   le dossier `shotboard/` (ou un zip de ce dossier).
+3. Activez « Shotboard ».
+
+Le panneau apparaît dans le séquenceur, sidebar (N) > onglet **Shotboard** ;
+les boutons **Enter** / **Back** sont aussi dans l'en-tête du séquenceur.
+
+---
+
+## Principe général
+
+- **Enter** (ou double-clic sur un strip scène) : le séquenceur affiche les strips
+  du shot lui-même et la scène active (viewport) bascule sur le shot. La tête de
+  lecture est convertie au repère du shot.
+- **Back** : retour au montage, tête de lecture reconvertie.
+- **Fit Shot Length** : ajuste la durée du shot (et la durée de son strip dans le
+  montage) à la fin de sa dernière image/vidéo, sans décaler le reste du montage.
+
+---
+
+## Images et vidéos de référence
+
+- **Import Images into Shot** : chaque image devient un strip `IMG_xx` (durée
+  réglable, placement à la tête de lecture ou après la dernière image) et un
+  **plan de référence** `REF_<shot>_xx`, collé devant la caméra et cadré sur la
+  résolution du rendu.
+- **Import Videos into Shot** : chaque vidéo devient un strip `VID_xx` (durée =
+  celle de la vidéo) et son plan avec **texture animée** (la texture suit la
+  frame courante).
+- **Strip from Selection** : un plan ou un empty-image déjà présent dans la scène
+  (avec une image) devient un plan de référence géré : strip créé, objet renommé,
+  parenté à la caméra, transformation conservée.
+- **Sync Image Planes / Sync Shot** : crée les plans manquants, répare les plans
+  dont les drivers visent une autre scène (copie de scène), supprime les plans
+  orphelins *intacts*. Un plan que vous avez déplacé/scaled n'est jamais détruit :
+  il est conservé et masqué. La synchronisation est aussi automatique quand les
+  strips changent (glisser-déposer, Add > Image, etc.).
+- Les plans ne sont visibles **au rendu** que lorsque la frame courante est dans
+  leur strip (driver sur `hide_render`).
+
+## Sélection bidirectionnelle (séquenceur <-> viewport/outliner)
+
+- Sélectionner un strip (image/vidéo) **sélectionne son plan**, le déverrouille
+  (les autres plans sont reverrouillés, on ne les attrape pas en dessinant) et en
+  fait **l'objet actif** : ses clés/drivers apparaissent directement dans le
+  dope sheet.
+- Inversement, sélectionner un plan dans le viewport ou l'outliner **sélectionne
+  son strip** et en fait le strip actif du séquenceur.
+
+La synchronisation est **événementielle** (msgbus + depsgraph) : rien ne tourne
+en permanence ; un filet de sécurité léger vérifie seulement que rien n'a été
+manqué.
+
+## Mute <-> masquage viewport
+
+- **Muter un strip** masque son plan **dans le viewport** (icône œil ou moniteur).
+- **Masquer le plan à la main** (œil dans l'outliner ou le viewport) **mute le
+  strip** ; le remontrer le démute.
+- Le **rendu** n'est pas affecté par le mute : `hide_render` reste piloté par la
+  seule frame courante (visible = frame dans le strip). La logique « appareil
+  photo / rendu » du montage est conservée.
+- La visibilité viewport suit aussi la tête de lecture : hors de son strip, un
+  plan est masqué automatiquement.
+
+> Astuce : un plan masqué à la main alors que la tête de lecture est hors de son
+> strip reste visible jusqu'au prochain déplacement de la tête de lecture.
+
+## Grease Pencil
+
+- Chaque calque GP du shot apparaît dans le séquenceur comme une piste de strips
+  couleur (un strip par dessin, **Refresh GP Strips** pour reconstruire).
+- **Apply GP Strip Timing** : déplacez/étirez les strips GP à la souris, puis ce
+  bouton déplace les clés correspondantes (début du strip = clé, bord droit = clé
+  suivante).
+- **Sync Shot** applique d'abord le timing GP, puis resynchronise tout
+  (plans + strips GP + suppression des strips fantômes).
+
+---
+
+## Boutons du panneau
+
+| Bouton | Rôle |
+| --- | --- |
+| Import Images into Shot | strips `IMG_xx` + plans de référence |
+| Import Videos into Shot | strips `VID_xx` + plans à texture animée |
+| Strip from Selection | transforme les objets sélectionnés en plans gérés |
+| Sync Shot | synchronisation complète (plans + GP + strips fantômes) |
+| Fit Shot Length | ajuste la durée du shot à sa dernière image |
+
+Dans l'en-tête du séquenceur : **Enter** / **Back**.
+
+## Réglages (en tête de `shotboard/__init__.py`)
+
+| Constante | Défaut | Rôle |
+| --- | --- | --- |
+| `AUTO_SELECT_PLANES` | `True` | sélection bidirectionnelle strip <-> plan |
+| `SYNC_MUTE` | `True` | mute du strip <-> masquage viewport du plan |
+| `AUTO_SYNC_IMAGE_PLANES` | `True` | création/suppression automatique des plans |
+| `SHOW_EMPTY_DRAWINGS` | `True` | montre aussi les clés GP vides (strips atténués) |
+| `FIT_RIPPLE` | `False` | Fit Shot Length décale aussi la suite du montage |
+| `SET_VIEWPORT_FLAT_TEXTURE` | `False` | viewport Solid + Flat + Texture après import |
+| `FRAME_ALL_ON_SWITCH` | `True` | « Frame All » + centrage à l'entrée/sortie d'un shot |
+| `DISTANCE` | `20.0` | distance des plans devant la caméra |
+
+## Prérequis
+
+Le shot doit déjà avoir une caméra (créée par vos scripts ou à la main) : c'est
+elle qui sert de repère aux plans de référence.
