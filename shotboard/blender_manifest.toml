@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "shotboard"
-version = "0.1.0"
+version = "0.1.1"
 name = "Shotboard"
 tagline = "Storyboard « un shot = une scène » dans le Video Sequencer"
 maintainer = "NumaPo"

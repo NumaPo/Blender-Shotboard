@@ -60,9 +60,10 @@ les boutons **Enter** / **Back** sont aussi dans l'en-tête du séquenceur.
 
 ## Sélection bidirectionnelle (séquenceur <-> viewport/outliner)
 
-- **Survolez un strip** dans le timeline : il devient automatiquement sélectionné
-  et actif, et son plan devient l'objet actif — ses clés/drivers apparaissent
-  aussitôt dans le dope sheet, sans cliquer.
+- **Survolez un strip** dans le timeline : dès que le survol se stabilise (~0,3 s),
+  il devient sélectionné et actif, et son plan devient l'objet actif — ses
+  clés/drivers apparaissent aussitôt dans le dope sheet. Le survol ne désélectionne
+  jamais rien : il ne fait qu'ajouter.
 - Sélectionner un strip (image/vidéo) **sélectionne son plan**, le déverrouille
   (les autres plans sont reverrouillés, on ne les attrape pas en dessinant) et en
   fait **l'objet actif**.
@@ -79,17 +80,21 @@ La synchronisation est **événementielle** (msgbus + depsgraph) : rien ne tourn
 en permanence ; une boucle très légère (0,15 s) gère le survol et sert de filet
 de sécurité.
 
-## Mute <-> masquage viewport (icône œil)
+## Masquage élément par élément (icône œil, viewport uniquement)
 
-- **Muter un strip** masque son plan via l'**icône œil** (mute in the viewport).
-- **Masquer le plan à la main** (œil dans l'outliner ou le viewport) **mute le
-  strip** ; le remontrer le démute. Le moniteur (« Disable in Viewports ») n'est
-  pas utilisé par la synchronisation.
-- Le **rendu** n'est pas affecté par le mute : `hide_render` reste piloté par la
-  seule frame courante (visible = frame dans le strip). La logique « appareil
-  photo / rendu » du montage est conservée.
+- **Muter un strip (H)** masque le plan de **ce strip uniquement** via l'icône
+  **œil** (mute in the viewport) ; **Alt+H** le démasque. Élément par élément.
+- **Masquer/montrer le plan à la main** (œil dans l'outliner ou le viewport) est
+  mémorisé sur le plan lui-même (`sb_hide_viewport`) : un plan que vous cachez
+  reste caché même en déplaçant la tête de lecture, et le remontrer l'affiche à
+  nouveau.
+- La synchro **n'écrit jamais le mute** des strips : la logique de montage/rendu
+  (les « appareil photo ») reste entièrement celle de Blender. Le moniteur
+  (« Disable in Viewports ») n'est pas utilisé non plus.
+- Le **rendu** du plan n'est pas affecté par le masquage viewport : `hide_render`
+  reste piloté par la seule frame courante (visible = frame dans le strip).
 - La visibilité (œil) suit aussi la tête de lecture : hors de son strip, un plan
-  est masqué automatiquement.
+  est masqué automatiquement — sauf si vous l'avez masqué à la main.
 - Pendant la **lecture** (playback), l'addon n'écrit aucune donnée (hors visibilité
   des plans) : la lecture n'est pas ralentie par la synchronisation.
 
