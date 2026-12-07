@@ -14,10 +14,13 @@ Licence : GPL-3.0 (voir [LICENSE](LICENSE)).
 
 ## Installation
 
-1. Téléchargez (ou clonez) ce dépôt.
-2. Dans Blender : `Edit > Preferences > Add-ons > Install…` et sélectionnez
-   le dossier `shotboard/` (ou un zip de ce dossier).
-3. Activez « Shotboard ».
+1. Téléchargez le dépôt et créez un zip du dossier `shotboard/`
+   (le zip doit contenir `blender_manifest.toml` et `__init__.py` à sa racine).
+2. Dans Blender : `Edit > Preferences > Get Extensions` → flèche en haut à
+   droite → **Install from Disk…** → sélectionnez le zip.
+
+Alternativement (mode hérité) : `Edit > Preferences > Add-ons > Install…` et
+sélectionnez le zip, puis activez « Shotboard ».
 
 Le panneau apparaît dans le séquenceur, sidebar (N) > onglet **Shotboard** ;
 les boutons **Enter** / **Back** sont aussi dans l'en-tête du séquenceur.

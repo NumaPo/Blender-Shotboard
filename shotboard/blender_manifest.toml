@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "shotboard"
+version = "0.1.0"
+name = "Shotboard"
+tagline = "Storyboard « un shot = une scène » dans le Video Sequencer"
+maintainer = "NumaPo"
+type = "add-on"
+
+blender_version_min = "5.0.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+tags = ["Sequencer"]
